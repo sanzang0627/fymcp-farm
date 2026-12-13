@@ -1,0 +1,11 @@
+# 运行时产物（含真实密钥，绝不入库）
+.venv/
+__pycache__/
+*.pyc
+.gmail_pw
+pool.sqlite3
+keys.csv
+keys.xlsx
+profiles/
+*.png
+.DS_Store

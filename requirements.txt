@@ -1,0 +1,4 @@
+playwright>=1.44.0
+httpx>=0.27.0
+PyYAML>=6.0.1
+openpyxl>=3.1.0      # 可选：导出 keys.xlsx；不装则只出 CSV

@@ -1,0 +1,93 @@
+# ============================================================
+#  飞友 MCP · 批量注册控制台 —— 配置文件
+#  改这 3 处就能跑：target.* / mail.alias.base_local / mail.gmail.user
+# ============================================================
+
+target:
+  base_url: "https://ai.variflight.com"
+  register_url: "https://ai.variflight.com/register"
+  login_url: "https://ai.variflight.com/login"
+  console_url: "https://ai.variflight.com/console"
+  logout_url: "https://ai.variflight.com/login"
+
+  selectors:
+    email: "input[name='email'], input[type='email']"
+    password: "input[name='password'], input[type='password']"
+    password2: "input[name='password_confirm'], input[name='confirm_password']"
+    agree: "input[type='checkbox'][name*='agree']"
+    submit: "button[type='submit'], .btn-register"
+    captcha_img: "img.captcha, img[src*='captcha']"
+    captcha_input: "input[name='captcha'], input[id*='captcha']"
+    points: ".points, .credit, .balance, [data-testid='points']"
+
+  api_key_flow:
+    create_button: "button:has-text('创建'), a:has-text('创建')"
+    name_input: "input[name='name'], input[placeholder*='名称']"
+    confirm: "button:has-text('确定'), button:has-text('保存')"
+    key_cell: "table tbody tr:first-child td code, [data-testid='api-key']"
+
+  token_json_keys: [api_key, apiKey, apikey, secret_key, key, token, access_token]
+  key_prefix: ""
+  verify_url_regex: "https?://[^\\s\"'<>]*(?:verify|confirm|activate|validate)[^\\s\"'<>]*"
+  verify_code_regex: "\\b(\\d{6})\\b"
+
+  quota_exhausted:
+    http_status: [402, 429]
+    body_contains: ["quota", "积分", "额度", "exceeded", "limit reached"]
+
+mail:
+  provider: gmail_alias
+
+  gmail:
+    host: "imap.gmail.com"
+    port: 993
+    user: "YOURNAME@gmail.com"          # ← 改成你的 Gmail
+    password: "ENV:GMAIL_APP_PASSWORD"  # 或在控制台页面填一次，会存到 .gmail_pw
+    folder: "AUTO"                      # AUTO = 自动按 \All 标志找「所有邮件」
+    scan_last: 40
+
+  alias:
+    base_local: "YOURNAME"              # ← 你的 Gmail 前缀，不带点、不带 @
+    domain: "gmail.com"
+    min_dots: 2
+    max_dots: 6
+    skip_existing: true
+
+  from_contains: ""
+  timeout: 180
+  poll_interval: 4
+
+  imap:
+    host: "imap.example.com"
+    port: 993
+    user: "inbox@example.com"
+    password: "ENV:IMAP_PASSWORD"
+    folder: "INBOX"
+
+  mailtm:
+    base: "https://api.mail.tm"
+
+register:
+  count: 3
+  browser_mode: launch
+  cdp_url: "http://127.0.0.1:9222"
+  headless: false
+  proxy: ""
+  profile_dir: "./profiles"
+  password_template: "Fy!{rand12}"
+  captcha: manual
+  delay_range: [30, 90]
+  key_name: "测试"
+  default_points: 5000
+
+dispatcher:
+  mcp_url: "https://ai.variflight.com/mcp"
+  auth_header: "Authorization"
+  auth_prefix: "Bearer "
+  request_timeout: 60
+  max_retry: 3
+  default_quota: 0
+  cache_ttl: 600
+
+db_path: "./pool.sqlite3"
+export_csv: "./keys.csv"
