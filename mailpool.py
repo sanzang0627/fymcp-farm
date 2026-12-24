@@ -327,6 +327,18 @@ class MailFactory:
                         continue
                     return addr, CatchAllBox(addr, self.cfg, self.cfg["imap"])
 
+                if provider == "domain_catchall":
+                    # 自有域名（DNS 在 Cloudflare）+ Cloudflare Email Routing 转发到 Gmail：
+                    # 地址是任意前缀@域名（协议层就是不同地址），收信读同一个 Gmail 收件箱
+                    addr = self._next_address()
+                    if emailnorm.domain_of(addr) in self._blocked:
+                        errs.append(f"{provider}: 域名在 blocklist 里 {addr}")
+                        continue
+                    if emailnorm.normalize(addr) in self._used:
+                        errs.append(f"{provider}: 归一化后已存在 {addr}")
+                        continue
+                    return addr, GmailBox(addr, self.cfg, self.cfg["gmail"])
+
                 if provider == "mailtm":
                     base = self.cfg.get("mailtm", {}).get("base", "https://api.mail.tm")
                     last = ""
