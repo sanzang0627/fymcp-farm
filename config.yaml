@@ -36,7 +36,12 @@ target:
     body_contains: ["quota", "积分", "额度", "exceeded", "limit reached"]
 
 mail:
-  provider: gmail_alias
+  # gmail_alias 已失效（2026-12-24）：站点对邮箱做「去点+去+tag+小写」归一化后查重
+  provider: imap_catchall        # imap_catchall | mailtm | gmail_alias
+  providers: [imap_catchall]     # 顺序回退，前一个失败自动换下一个
+  blocked_domains: []            # 站点拉黑的域名，提前跳过
+  address_template: "fy{rand8}@{domain}"
+  domain: "example.com"
 
   gmail:
     host: "imap.gmail.com"
