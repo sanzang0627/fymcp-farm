@@ -200,7 +200,9 @@ async def _run_async(opts: dict) -> None:
 
             res = None
             email = ""
-            for attempt in range(8):
+            for attempt in range(4):
+                if attempt:
+                    await asyncio.sleep(3)      # 别连击，避免触发 429
                 try:
                     email, box = await mf.new()
                 except Exception as e:  # noqa: BLE001
@@ -224,9 +226,31 @@ async def _run_async(opts: dict) -> None:
                         BUS.emit({"type": "log", "level": lv,
                                   "text": f"     {step:<9}{out}"})
 
+                def on_key(o, _email=email):
+                    """Key 建出来那一刻立刻落库 + 写表（不等积分轮询）。"""
+                    if o.get("password"):
+                        store.upsert_pending(_email, o["password"])
+                    store.mark_registered(
+                        _email,
+                        token=o.get("token"),
+                        api_key=o.get("api_key"),
+                        key_name=key_name,
+                        points=0,
+                        status="pending",
+                        username=o.get("username") or "",
+                    )
+                    try:
+                        export(store, cfg.get("export_csv", "./keys.csv"))
+                        BUS.emit({"type": "log", "level": "d",
+                                  "text": "     已落表 → keys.csv / keys.xlsx"})
+                    except Exception as e:  # noqa: BLE001
+                        BUS.emit({"type": "log", "level": "a",
+                                  "text": f"     落表失败：{e}"})
+
                 try:
                     res = await reg.arun(email, box, used_codes,
-                                         grant_timeout=grant_wait, on_step=on_step)
+                                         grant_timeout=grant_wait, on_step=on_step,
+                                         on_key=on_key)
                 except (AlreadyRegistered, EmailRejected) as e:
                     # 站点判重/拉黑：换下一个地址，不算失败账号
                     BUS.emit({"type": "step", "index": i, "step": "register",
@@ -241,21 +265,35 @@ async def _run_async(opts: dict) -> None:
                     BUS.emit({"type": "step", "index": i, "step": _last["step"],
                               "state": "fail", "out": str(e)[:60]})
                     BUS.emit({"type": "log", "level": "r", "text": f"     ✗ {res['msg'][:180]}"})
+                    _body = getattr(e, "body", None) or {}
+                    if getattr(e, "status", 0) == 429 or _body.get("code") == 429:
+                        BUS.emit({"type": "log", "level": "r",
+                                  "text": "     被限流（429），本轮停止，过一会儿再跑"})
+                        JOB["stop"] = True
                 break
 
             if res is None:
                 BUS.emit({"type": "log", "level": "a", "text": "     没有可用地址，跳过该号"})
-                continue
+                break
+
+            if not res.get("ok") and not res.get("api_key"):
+                # 失败号不计入完成数，也不写台账（避免 done 虚增）
+                BUS.emit({"type": "log", "level": "r",
+                          "text": f"     该号未成功，不计入完成：{(res.get('msg') or '')[:120]}"})
+                break
 
             if res.get("password"):
                 store.upsert_pending(email, res["password"])
+            # 没真正激活（is_active=false）的号记账为 pending，别标成 active
+            _act = res.get("is_active")
+            _status = "active" if (res.get("ok") and _act is not False) else "pending"
             store.mark_registered(
                 email,
                 token=res.get("token"),
                 api_key=res.get("api_key"),
                 key_name=key_name,
                 points=int(res.get("points") or 0),
-                status="active" if res.get("ok") else "pending",
+                status=_status,
                 username=res.get("username") or "",
             )
             BUS.emit({"type": "step", "index": i, "step": "save",
@@ -271,6 +309,15 @@ async def _run_async(opts: dict) -> None:
                       "user": res.get("username") or "",
                       "ok": bool(res.get("ok"))})
             BUS.emit({"type": "stats", **snapshot()["stats"]})
+
+            # 每完成一个号立刻写台账（keys.csv / keys.xlsx），不等整轮结束
+            try:
+                export(store, cfg.get("export_csv", "./keys.csv"))
+                BUS.emit({"type": "log", "level": "d",
+                          "text": f"     台账已更新 → keys.csv / keys.xlsx"})
+            except Exception as e:  # noqa: BLE001
+                BUS.emit({"type": "log", "level": "a",
+                          "text": f"     台账导出失败：{e}"})
 
             if i < count - 1 and not JOB["stop"]:
                 BUS.emit({"type": "log", "level": "d",
@@ -298,6 +345,10 @@ async def _run_async(opts: dict) -> None:
                               "text": f"     补到 {p} 积分 ← {a['email']}"})
                     BUS.emit({"type": "point_fix", "email": a["email"], "points": p})
                     BUS.emit({"type": "stats", **snapshot()["stats"]})
+                    try:
+                        export(store, cfg.get("export_csv", "./keys.csv"))
+                    except Exception:  # noqa: BLE001
+                        pass
 
         paths = export(store, cfg.get("export_csv", "./keys.csv"))
         BUS.emit({"type": "log", "level": "g",

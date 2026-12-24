@@ -220,13 +220,21 @@ class Registrar:
 
     async def arun(self, email: str, mailbox, used_codes: set[str] | None = None,
                    activate_timeout: int = 180, poll: int = 5,
-                   grant_timeout: int = 150, on_step=None) -> dict:
+                   grant_timeout: int = 150, on_step=None, on_key=None) -> dict:
         import asyncio
 
         def emit(step: str, state: str, out: str = "") -> None:
             if on_step:
                 try:
                     on_step(step, state, out)
+                except Exception:
+                    pass
+
+        def fire_key() -> None:
+            """Key 一到手立刻回调（落表），不等积分轮询。"""
+            if on_key:
+                try:
+                    on_key(out)
                 except Exception:
                     pass
 
@@ -264,9 +272,26 @@ class Registrar:
                     emit("parse", "done", f"code={pair[1]}")
                     emit("activate", "run", "请求中…")
                     self.c.activate(*pair)
-                    out["activated"] = True
-                    emit("activate", "done", "is_active = true")
-                    break
+                    # activate 返回 200 不代表真的生效：必须复核 is_active
+                    active = False
+                    for _try in range(3):
+                        try:
+                            chk = self.c.login(data["username"], reg["_request"]["password"])
+                            active = bool(self.c.me(chk).get("is_active"))
+                        except Exception:
+                            active = False
+                        if active:
+                            break
+                        await asyncio.sleep(2)
+                        try:
+                            self.c.activate(*pair)
+                        except Exception:
+                            pass
+                    if active:
+                        out["activated"] = True
+                        emit("activate", "done", "is_active = true")
+                        break
+                    emit("activate", "warn", "激活返回200但 is_active=false，继续等下一封")
             await asyncio.sleep(poll)
 
         if not out.get("activated"):
@@ -277,6 +302,7 @@ class Registrar:
                 key = self.c.create_key(token, self.key_name)
                 out.update(api_key=key["api_key"], key_id=str(key.get("id")))
                 emit("key", "done", key["api_key"][:30])
+                fire_key()
             except Exception:
                 emit("key", "fail", "建 Key 失败")
             out["msg"] = "等激活邮件超时：账号+Key 已建，积分未发放"
@@ -288,6 +314,7 @@ class Registrar:
         key = self.c.create_key(token, self.key_name)
         out.update(token=token, api_key=key["api_key"], key_id=str(key.get("id")))
         emit("key", "done", key["api_key"][:30])
+        fire_key()                     # Key 到手 → 立刻落表（不等积分）
 
         # 积分再异步补：通常 20~30s 到账
         emit("points", "run", "grant_balance 查询…")

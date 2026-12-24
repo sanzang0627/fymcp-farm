@@ -177,12 +177,28 @@ def main() -> None:
                 for i in range(1, n + 1):
                     email, box = await mf.new()
                     store.upsert_pending(email, "")
+
+                    def _on_key(o, _em=email):
+                        """Key 一到手立刻落库 + 导表，不等积分。"""
+                        if o.get("password"):
+                            store.upsert_pending(_em, o["password"])
+                        store.mark_registered(
+                            _em, token=o.get("token"), api_key=o.get("api_key"),
+                            key_name=ns.key_name, points=0, status="pending",
+                            username=o.get("username") or "")
+                        export(store, cfg.get("export_csv", "./keys.csv"))
+
                     try:
                         res = await reg.arun(email, box, used_codes,
-                                             grant_timeout=ns.grant_wait)
+                                             grant_timeout=ns.grant_wait, on_key=_on_key)
                     except Exception as e:  # noqa: BLE001
                         res = {"email": email, "ok": False, "api_key": "",
                                "msg": f"{type(e).__name__}: {e}"}
+                    if not res.get("ok") and not res.get("api_key"):
+                        print(f"[{i}/{n}] FAIL {email:<32} ↳ {res.get('msg', '')[:160]}")
+                        if i < n:
+                            await asyncio.sleep(ns.gap)
+                        continue
                     ok += int(res.get("ok", False))
                     # 密码要落库，否则 sweep 阶段没法重新登录补积分
                     if res.get("password"):
@@ -196,6 +212,7 @@ def main() -> None:
                         status="active" if res.get("ok") else "pending",
                         username=res.get("username") or "",
                     )
+                    export(store, cfg.get("export_csv", "./keys.csv"))
                     flag = "OK  " if res.get("ok") else "FAIL"
                     print(f"[{i}/{n}] {flag} {email:<32} "
                           f"user={res.get('username','-'):<16} "
