@@ -42,6 +42,14 @@ class VFError(Exception):
         self.body = body
 
 
+class AlreadyRegistered(VFError):
+    """409：邮箱/用户名已被占用（站点对邮箱做了归一化去重）。"""
+
+
+class EmailRejected(VFError):
+    """422：邮箱被拒（域名黑名单 / 格式不合规）。"""
+
+
 def rand(n: int = 8, alphabet: str = ALPHABET) -> str:
     return "".join(random.choice(alphabet) for _ in range(n))
 
@@ -122,9 +130,15 @@ class VFClient:
             j = r.json()
         except Exception:
             raise VFError(f"非 JSON 响应 HTTP {r.status_code}: {r.text[:200]}", r.status_code)
-        if r.status_code >= 400 or j.get("code") not in (200, None):
-            raise VFError(f"{j.get('message') or j.get('detail')} (HTTP {r.status_code})",
-                          r.status_code, j)
+        code = j.get("code")
+        if r.status_code >= 400 or code not in (200, None):
+            msg = f"{j.get('message') or j.get('detail')} (HTTP {r.status_code})"
+            errs = j.get("errors") or []
+            if code == 409:
+                raise AlreadyRegistered(msg, r.status_code, j)
+            if code == 422 and errs and (errs[0].get("loc") or [None, None])[-1] == "email":
+                raise EmailRejected(msg, r.status_code, j)
+            raise VFError(msg, r.status_code, j)
         return j
 
     # ---------------- 业务 ----------------

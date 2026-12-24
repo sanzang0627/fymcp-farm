@@ -36,7 +36,8 @@ sys.path.insert(0, str(HERE))
 from exporter import export                                # noqa: E402
 from mailpool import MailFactory                            # noqa: E402
 from store import Store                                     # noqa: E402
-from vf_client import Registrar as VFRegistrar, VFClient     # noqa: E402
+from vf_client import (AlreadyRegistered, EmailRejected, Registrar as VFRegistrar,
+                       VFClient)     # noqa: E402
 
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8777
 SECRET_FILE = HERE / ".gmail_pw"
@@ -196,28 +197,54 @@ async def _run_async(opts: dict) -> None:
                 BUS.emit({"type": "log", "level": "a", "text": "已手动停止"})
                 break
 
-            email, box = await mf.new()
-            BUS.emit({"type": "account_start", "index": i, "email": email})
-            BUS.emit({"type": "step", "index": i, "step": "variant",
-                      "state": "done", "out": email})
-            BUS.emit({"type": "log", "level": "c",
-                      "text": f"[{i + 1}/{count}] 变体 → {email}"})
+            res = None
+            email = ""
+            for attempt in range(8):
+                try:
+                    email, box = await mf.new()
+                except Exception as e:  # noqa: BLE001
+                    BUS.emit({"type": "log", "level": "r", "text": f"     邮箱分配失败：{e}"})
+                    break
 
-            def on_step(step, state, out="", _i=i):
-                BUS.emit({"type": "step", "index": _i, "step": step,
-                          "state": state, "out": out})
-                if state in ("done", "warn", "fail"):
-                    lv = {"done": "g", "warn": "a", "fail": "r"}[state]
-                    BUS.emit({"type": "log", "level": lv,
-                              "text": f"     {step:<9}{out}"})
+                BUS.emit({"type": "account_start", "index": i, "email": email})
+                BUS.emit({"type": "step", "index": i, "step": "variant",
+                          "state": "done", "out": email})
+                BUS.emit({"type": "log", "level": "c",
+                          "text": f"[{i + 1}/{count}] 地址 → {email}"})
 
-            try:
-                res = await reg.arun(email, box, used_codes,
-                                     grant_timeout=grant_wait, on_step=on_step)
-            except Exception as e:  # noqa: BLE001
-                res = {"email": email, "ok": False, "api_key": "",
-                       "msg": f"{type(e).__name__}: {e}"}
-                BUS.emit({"type": "log", "level": "r", "text": f"     ✗ {res['msg'][:180]}"})
+                _last = {"step": "register"}
+
+                def on_step(step, state, out="", _i=i):
+                    _last["step"] = step
+                    BUS.emit({"type": "step", "index": _i, "step": step,
+                              "state": state, "out": out})
+                    if state in ("done", "warn", "fail"):
+                        lv = {"done": "g", "warn": "a", "fail": "r"}[state]
+                        BUS.emit({"type": "log", "level": lv,
+                                  "text": f"     {step:<9}{out}"})
+
+                try:
+                    res = await reg.arun(email, box, used_codes,
+                                         grant_timeout=grant_wait, on_step=on_step)
+                except (AlreadyRegistered, EmailRejected) as e:
+                    # 站点判重/拉黑：换下一个地址，不算失败账号
+                    BUS.emit({"type": "step", "index": i, "step": "register",
+                              "state": "fail", "out": str(e)[:60]})
+                    BUS.emit({"type": "log", "level": "a",
+                              "text": f"     ↷ {email} 不可用（{e}），换下一个地址"})
+                    res = None
+                    continue
+                except Exception as e:  # noqa: BLE001
+                    res = {"email": email, "ok": False, "api_key": "",
+                           "msg": f"{type(e).__name__}: {e}"}
+                    BUS.emit({"type": "step", "index": i, "step": _last["step"],
+                              "state": "fail", "out": str(e)[:60]})
+                    BUS.emit({"type": "log", "level": "r", "text": f"     ✗ {res['msg'][:180]}"})
+                break
+
+            if res is None:
+                BUS.emit({"type": "log", "level": "a", "text": "     没有可用地址，跳过该号"})
+                continue
 
             if res.get("password"):
                 store.upsert_pending(email, res["password"])

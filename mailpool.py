@@ -24,6 +24,7 @@ from typing import Any, Iterable
 
 import httpx
 
+import emailnorm
 import gmaildots
 
 ALPHABET = string.ascii_lowercase + string.digits
@@ -252,12 +253,17 @@ class MailFactory:
     def __init__(self, cfg: dict[str, Any], used_emails: Iterable[str] = ()) -> None:
         self.cfg = cfg
         self.provider = cfg.get("provider", "gmail_alias")
+        # 多 provider 顺序回退；不配则只有 provider 一个
+        self.providers: list[str] = list(cfg.get("providers") or [self.provider])
         self.url_re = cfg.get("verify_url_regex", r"https?://\S+")
         self.code_re = cfg.get("verify_code_regex", r"\b(\d{6})\b")
-        self._used = {e.lower() for e in used_emails}
+        # 归一化后去重：站点就是这么判重的（去点 + 去 +tag + 小写）
+        self._used = {emailnorm.normalize(e) for e in used_emails}
+        self._blocked = {d.lower() for d in (cfg.get("blocked_domains") or [])}
         self._cursor = 0
         self._pool: list[str] = []
-        if self.provider == "gmail_alias":
+        self._tried: set[str] = set()
+        if "gmail_alias" in self.providers:
             self._build_pool()
 
     # ---- Gmail 变体池 ----
@@ -278,15 +284,18 @@ class MailFactory:
         )
         pool = [f"{x}@{domain}" for x in v]
         if a.get("skip_existing", True):
-            pool = [e for e in pool if e.lower() not in self._used]
+            pool = [e for e in pool if emailnorm.normalize(e) not in self._used]
         if not pool:
-            raise ValueError("变体池为空：检查 min_dots/max_dots，或库里已用完所有变体")
+            raise ValueError(
+                "变体池为空：站点已对邮箱归一化查重（去点/去 +tag/小写），"
+                "该 Gmail 的变体全部不可用，请换邮箱源（mail.provider）"
+            )
         self._pool = pool
         print(f"[邮箱] Gmail 点号变体池就绪：{len(pool)} 个可用 "
               f"（{base_local}@{domain}，{a.get('min_dots',2)}~{a.get('max_dots',6)} 点）")
 
     def _next_address(self) -> str:
-        if self.provider == "gmail_alias":
+        if "gmail_alias" in self.providers:
             if self._cursor >= len(self._pool):
                 raise RuntimeError("变体池已耗尽，调大 max_dots 或换 Gmail 账号")
             addr = self._pool[self._cursor]
@@ -297,31 +306,47 @@ class MailFactory:
         return tpl.format(rand8=rand_token(8), domain=self.cfg.get("domain", "example.com"))
 
     async def new(self):
-        if self.provider == "gmail_alias":
-            addr = self._next_address()
-            return addr, GmailBox(addr, self.cfg, self.cfg["gmail"])
-
-        if self.provider == "imap_catchall":
-            addr = self._next_address()
-            return addr, CatchAllBox(addr, self.cfg, self.cfg["imap"])
-
-        if self.provider == "mailtm":
-            base = self.cfg.get("mailtm", {}).get("base", "https://api.mail.tm")
-            last = ""
-            for _ in range(6):
-                addr = self._next_address()
-                pwd = rand_token(14)
-                async with httpx.AsyncClient(base_url=base, timeout=30) as c:
-                    r = await c.post("/accounts", json={"address": addr, "password": pwd})
-                    if r.status_code not in (200, 201):
-                        last = f"{r.status_code} {r.text[:100]}"
+        """按 providers 顺序依次尝试，返回 (address, mailbox)。"""
+        errs: list[str] = []
+        for provider in self.providers:
+            try:
+                if provider == "gmail_alias":
+                    addr = self._next_address()
+                    if emailnorm.normalize(addr) in self._used:
+                        errs.append(f"{provider}: 归一化后已存在 {addr}")
                         continue
-                    r = await c.post("/token", json={"address": addr, "password": pwd})
-                    if r.status_code != 200:
-                        last = f"token {r.status_code}"
-                        continue
-                    return addr, MailTMBox(base, addr, pwd, r.json()["token"],
-                                           self.url_re, self.code_re)
-            raise RuntimeError(f"mail.tm 建邮箱失败：{last}")
+                    return addr, GmailBox(addr, self.cfg, self.cfg["gmail"])
 
-        raise ValueError(f"未知 mail.provider: {self.provider}")
+                if provider == "imap_catchall":
+                    addr = self._next_address()
+                    if emailnorm.domain_of(addr) in self._blocked:
+                        errs.append(f"{provider}: 域名在 blocklist 里 {addr}")
+                        continue
+                    if emailnorm.normalize(addr) in self._used:
+                        errs.append(f"{provider}: 归一化后已存在 {addr}")
+                        continue
+                    return addr, CatchAllBox(addr, self.cfg, self.cfg["imap"])
+
+                if provider == "mailtm":
+                    base = self.cfg.get("mailtm", {}).get("base", "https://api.mail.tm")
+                    last = ""
+                    for _ in range(6):
+                        addr = self._next_address()
+                        pwd = rand_token(14)
+                        async with httpx.AsyncClient(base_url=base, timeout=30) as c:
+                            r = await c.post("/accounts", json={"address": addr, "password": pwd})
+                            if r.status_code not in (200, 201):
+                                last = f"{r.status_code} {r.text[:100]}"
+                                continue
+                            r = await c.post("/token", json={"address": addr, "password": pwd})
+                            if r.status_code != 200:
+                                last = f"token {r.status_code}"
+                                continue
+                            return addr, MailTMBox(base, addr, pwd, r.json()["token"],
+                                                   self.url_re, self.code_re)
+                    raise RuntimeError(f"mail.tm 建邮箱失败：{last}")
+
+                raise ValueError(f"未知 mail.provider: {provider}")
+            except Exception as e:  # noqa: BLE001
+                errs.append(f"{provider}: {e}")
+        raise RuntimeError("所有邮箱 provider 都失败：" + " | ".join(errs)[-500:])
