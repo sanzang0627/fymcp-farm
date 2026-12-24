@@ -166,7 +166,8 @@ def main() -> None:
             n = ns.count or 3
             client = VFClient()
             reg = VFRegistrar(client, key_name=ns.key_name,
-                              expect_points=int(cfg["register"].get("default_points", 5000)))
+                              expect_points=int(cfg["register"].get("default_points", 5000)),
+                              password=str(cfg["register"].get("password", "") or ""))
             mf = MailFactory(cfg["mail"], used_emails=store.existing_emails())
             used_codes: set[str] = set()
             ok = 0

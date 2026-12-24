@@ -189,7 +189,8 @@ async def _run_async(opts: dict) -> None:
     done = pts = keys = 0
     try:
         mf = MailFactory(cfg["mail"], used_emails=store.existing_emails())
-        reg = VFRegistrar(client, key_name=key_name)
+        reg = VFRegistrar(client, key_name=key_name,
+                          password=str((cfg.get("register") or {}).get("password") or ""))
         used_codes: set[str] = set()
 
         for i in range(count):

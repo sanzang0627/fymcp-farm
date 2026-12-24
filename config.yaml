@@ -83,6 +83,7 @@ register:
   captcha: manual
   delay_range: [30, 90]
   key_name: "测试"
+  password: ""                   # 统一登录密码（留空则每号随机）；用户名/邮箱随机
   default_points: 5000
 
 dispatcher:

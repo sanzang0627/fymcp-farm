@@ -211,10 +211,12 @@ class Registrar:
     """单账号全流程：注册 → 登录 → 等激活码 → 激活 → 确认积分 → 建 Key。"""
 
     def __init__(self, client: VFClient, key_name: str = "测试",
-                 expect_points: int = 5000) -> None:
+                 expect_points: int = 5000, password: str = "") -> None:
         self.c = client
         self.key_name = key_name
         self.expect_points = expect_points
+        # 统一密码（为空则每个账号随机）
+        self.password = (password or "").strip()
 
     async def arun(self, email: str, mailbox, used_codes: set[str] | None = None,
                    activate_timeout: int = 180, poll: int = 5,
@@ -232,7 +234,9 @@ class Registrar:
         out: dict[str, Any] = {"email": email, "ok": False, "msg": ""}
 
         emit("register", "run", "提交中…")
-        reg = self.c.register(email)
+        # 用户名随机；密码按配置统一（未配则随机生成）
+        reg = self.c.register(email, username=gen_username(),
+                              password=self.password or gen_password())
         data = reg["data"]
         out.update(username=data["username"], user_id=str(data["id"]),
                    password=reg["_request"]["password"])
