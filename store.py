@@ -184,6 +184,16 @@ class Store:
             return [r["email"] for r in
                     self._conn.execute("SELECT email FROM accounts").fetchall()]
 
+    def domain_count_since(self, domain: str, since_ts: float) -> int:
+        """某邮箱域名在 since_ts 之后注册的账号数（用于同域名每日上限）。"""
+        with self._lock:
+            r = self._conn.execute(
+                "SELECT COUNT(*) c FROM accounts "
+                "WHERE lower(email) LIKE ? AND created_at >= ?",
+                (f"%@{domain.lower()}", int(since_ts)),
+            ).fetchone()
+        return int(r["c"]) if r else 0
+
     def dump_keys(self) -> list[dict[str, Any]]:
         """导出表格用的行：只取拿到 Key 的账号。"""
         with self._lock:

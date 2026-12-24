@@ -174,7 +174,10 @@ async def _run_async(opts: dict) -> None:
     cfg["mail"]["gmail"]["password"] = pw
 
     count = int(opts.get("count") or 1)
-    gap = float(opts.get("gap") or 0)
+    _rcfg = cfg.get("register") or {}
+    _gap_in = opts.get("gap")
+    gap = float(_gap_in if (_gap_in is not None and str(_gap_in) != "") else _rcfg.get("gap_seconds", 300))
+    daily_limit = int(_rcfg.get("daily_domain_limit", 0) or 0)
     key_name = str(opts.get("key_name") or "测试")
     grant_wait = int(opts.get("grant_wait") or 45)
 
@@ -208,6 +211,16 @@ async def _run_async(opts: dict) -> None:
                 except Exception as e:  # noqa: BLE001
                     BUS.emit({"type": "log", "level": "r", "text": f"     邮箱分配失败：{e}"})
                     break
+
+                # 同域名 24h 上限：到量就停，别把域名再刷进黑名单
+                if daily_limit > 0:
+                    _dom = email.rpartition("@")[2].lower()
+                    _cnt = store.domain_count_since(_dom, time.time() - 86400)
+                    if _cnt >= daily_limit:
+                        BUS.emit({"type": "log", "level": "a",
+                                  "text": f"     {_dom} 24h 内已注册 {_cnt} 个（上限 {daily_limit}），本轮停止"})
+                        JOB["stop"] = True
+                        break
 
                 BUS.emit({"type": "account_start", "index": i, "email": email})
                 BUS.emit({"type": "step", "index": i, "step": "variant",
@@ -671,7 +684,7 @@ PAGE = r"""<!DOCTYPE html>
 
   <div class="bar">
     <label class="fld">账号数<input id="f-count" type="number" value="3" min="1" max="50"></label>
-    <label class="fld">间隔秒<input id="f-gap" type="number" value="20" min="0" max="600"></label>
+    <label class="fld">间隔秒<input id="f-gap" type="number" value="300" min="0" max="900"></label>
     <label class="fld">Key 名称<input id="f-name" type="text" class="wide" value="测试"></label>
     <label class="fld">应用密码<input id="f-pw" type="password" class="pw" placeholder="留空读环境变量"></label>
     <div class="sp"></div>

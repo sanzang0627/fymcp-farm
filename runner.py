@@ -15,6 +15,7 @@ import argparse
 import asyncio
 import json
 import sys
+import time
 from pathlib import Path
 
 import yaml
@@ -48,7 +49,7 @@ def main() -> None:
     p_f = sub.add_parser("fast", help="纯 API 模式（推荐，快 20 倍，不开浏览器）")
     p_f.add_argument("-n", "--count", type=int, default=None)
     p_f.add_argument("--key-name", default="测试")
-    p_f.add_argument("--gap", type=float, default=25.0, help="账号间隔秒数")
+    p_f.add_argument("--gap", type=float, default=None, help="账号间隔秒数（默认取 config.register.gap_seconds）")
     p_f.add_argument("--grant-wait", type=int, default=45, help="单号等积分秒数，其余交给 sweep")
 
     sub.add_parser("sweep", help="补查未到账的积分（激活后延迟发放的）")
@@ -164,6 +165,9 @@ def main() -> None:
             from vf_client import Registrar as VFRegistrar, VFClient
 
             n = ns.count or 3
+            _rcfg = cfg.get("register") or {}
+            gap = float(ns.gap if ns.gap is not None else _rcfg.get("gap_seconds", 300))
+            daily_limit = int(_rcfg.get("daily_domain_limit", 0) or 0)
             client = VFClient()
             reg = VFRegistrar(client, key_name=ns.key_name,
                               expect_points=int(cfg["register"].get("default_points", 5000)),
@@ -176,6 +180,12 @@ def main() -> None:
                 nonlocal ok
                 for i in range(1, n + 1):
                     email, box = await mf.new()
+                    if daily_limit > 0:
+                        _dom = email.rpartition("@")[2].lower()
+                        _cnt = store.domain_count_since(_dom, time.time() - 86400)
+                        if _cnt >= daily_limit:
+                            print(f"{_dom} 24h 内已注册 {_cnt} 个（上限 {daily_limit}），停止")
+                            break
                     store.upsert_pending(email, "")
 
                     def _on_key(o, _em=email):
@@ -197,7 +207,7 @@ def main() -> None:
                     if not res.get("ok") and not res.get("api_key"):
                         print(f"[{i}/{n}] FAIL {email:<32} ↳ {res.get('msg', '')[:160]}")
                         if i < n:
-                            await asyncio.sleep(ns.gap)
+                            await asyncio.sleep(gap)
                         continue
                     ok += int(res.get("ok", False))
                     # 密码要落库，否则 sweep 阶段没法重新登录补积分
@@ -221,7 +231,7 @@ def main() -> None:
                     if not res.get("ok"):
                         print(f"        ↳ {res.get('msg','')[:160]}")
                     if i < n:
-                        await asyncio.sleep(ns.gap)
+                        await asyncio.sleep(gap)
 
             try:
                 asyncio.run(_loop())
