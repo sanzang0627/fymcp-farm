@@ -305,6 +305,40 @@ class MailFactory:
         tpl = self.cfg.get("address_template", "fy{rand8}@{domain}")
         return tpl.format(rand8=rand_token(8), domain=self.cfg.get("domain", "example.com"))
 
+    # ---- DuckDuckGo Email Protection 私人别名 ----
+    def _ddg_token(self) -> str:
+        t = str(((self.cfg.get("ddg") or {}).get("token")) or "").strip()
+        if t.startswith("ENV:"):
+            t = os.environ.get(t[4:], "").strip()
+        if not t:
+            fp = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".ddg_token")
+            try:
+                t = open(fp, encoding="utf-8").read().strip()
+            except Exception:
+                t = ""
+        return t
+
+    async def _ddg_new_address(self) -> str:
+        """POST quack.duckduckgo.com/api/email/addresses → {"address":"xxxx"} → xxxx@duck.com"""
+        token = self._ddg_token()
+        if not token:
+            raise RuntimeError(
+                "缺 DuckDuckGo bearer token：去 duckduckgo.com/email 开通 Email Protection，"
+                "从 quack.duckduckgo.com 的请求头里复制 Bearer，写入 fymcp-farm/.ddg_token")
+        async with httpx.AsyncClient(timeout=30) as c:
+            r = await c.post("https://quack.duckduckgo.com/api/email/addresses",
+                             headers={"authorization": f"Bearer {token}"})
+        if r.status_code not in (200, 201):
+            raise RuntimeError(f"DDG 生成地址失败 HTTP {r.status_code}: {r.text[:160]}")
+        try:
+            j = r.json()
+        except Exception:
+            raise RuntimeError(f"DDG 返回非 JSON: {r.text[:160]}")
+        addr = str(j.get("address") or "").strip()
+        if not addr:
+            raise RuntimeError(f"DDG 返回里没有 address 字段: {r.text[:160]}")
+        return addr if "@" in addr else f"{addr}@duck.com"
+
     async def new(self):
         """按 providers 顺序依次尝试，返回 (address, mailbox)。"""
         errs: list[str] = []
@@ -334,6 +368,15 @@ class MailFactory:
                     if emailnorm.domain_of(addr) in self._blocked:
                         errs.append(f"{provider}: 域名在 blocklist 里 {addr}")
                         continue
+                    if emailnorm.normalize(addr) in self._used:
+                        errs.append(f"{provider}: 归一化后已存在 {addr}")
+                        continue
+                    return addr, GmailBox(addr, self.cfg, self.cfg["gmail"])
+
+                if provider == "ddg_alias":
+                    # DuckDuckGo Email Protection 的私人别名：随机 @duck.com，转发到你的 Gmail。
+                    # 每条都是独立新地址，绕开站点的归一化判重。
+                    addr = await self._ddg_new_address()
                     if emailnorm.normalize(addr) in self._used:
                         errs.append(f"{provider}: 归一化后已存在 {addr}")
                         continue

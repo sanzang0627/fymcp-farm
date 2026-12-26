@@ -37,10 +37,12 @@ target:
 
 mail:
   # gmail_alias 已失效（2026-12-24）：站点对邮箱做「去点+去+tag+小写」归一化后查重
-  provider: domain_catchall      # domain_catchall | imap_catchall | mailtm | gmail_alias
-  providers: [domain_catchall]   # 顺序回退，前一个失败自动换下一个
+  provider: ddg_alias      # domain_catchall | imap_catchall | mailtm | gmail_alias
+  providers: [ddg_alias]   # 顺序回退，前一个失败自动换下一个
   blocked_domains: []            # 站点拉黑的域名，提前跳过
   address_template: "fy{rand8}@{domain}"
+  ddg:
+    token: "ENV:DDG_TOKEN"      # DuckDuckGo bearer token（或写 .ddg_token）
   domain: "your-domain.com"   # 自己的域名，DNS 需在 Cloudflare 并开 Email Routing 全收
 
   gmail:
